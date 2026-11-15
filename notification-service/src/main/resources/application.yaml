@@ -3,3 +3,6 @@ spring:
     name: notification-service
   config:
     import: "optional:configserver:http://localhost:9999"
+  mail:
+    host: localhost
+    port: 1025

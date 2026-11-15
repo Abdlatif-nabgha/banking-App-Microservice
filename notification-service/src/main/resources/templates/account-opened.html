@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Welcome to E-Bank</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #f4f7fb; font-family: 'Segoe UI', Arial, sans-serif; color: #1e293b;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding: 32px 16px;">
+        <tr>
+            <td align="center">
+                <table role="presentation" width="600" cellspacing="0" cellpadding="0"
+                       style="background-color: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);">
+                    <!-- Header -->
+                    <tr>
+                        <td style="background: linear-gradient(135deg, #0f172a 0%, #1d4ed8 100%); padding: 28px 32px; text-align: center;">
+                            <h1 style="margin: 0; color: #ffffff; font-size: 24px; letter-spacing: 0.5px;">E-BANK</h1>
+                            <p style="margin: 6px 0 0; color: #bfdbfe; font-size: 14px;">Digital Banking Notification</p>
+                        </td>
+                    </tr>
+
+                    <!-- Body -->
+                    <tr>
+                        <td style="padding: 32px;">
+                            <h2 style="margin: 0 0 16px; color: #0f172a; font-size: 20px;">
+                                Hello <span th:text="${firstName}">John</span> <span th:text="${lastName}">Doe</span>,
+                            </h2>
+                            <p style="margin: 0 0 24px; line-height: 1.6; color: #475569; font-size: 15px;">
+                                Congratulations! Your new bank account has been successfully opened and is now active.
+                            </p>
+
+                            <!-- Account Summary Card -->
+                            <table role="presentation" width="100%" cellspacing="0" cellpadding="0"
+                                   style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+                                <tr>
+                                    <td style="padding-bottom: 12px; color: #64748b; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px;">
+                                        Account Number
+                                    </td>
+                                    <td align="right" style="padding-bottom: 12px; color: #0f172a; font-size: 16px; font-weight: 700; font-family: monospace;"
+                                        th:text="${accountNumber}">
+                                        ACC1234567890
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td style="border-top: 1px solid #e2e8f0; padding-top: 12px; color: #64748b; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px;">
+                                        Account Type
+                                    </td>
+                                    <td align="right" style="border-top: 1px solid #e2e8f0; padding-top: 12px;">
+                                        <span style="background-color: #dbeafe; color: #1e40af; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;"
+                                              th:text="${accountType}">
+                                            SAVINGS
+                                        </span>
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <p style="margin: 0; line-height: 1.6; color: #475569; font-size: 14px;">
+                                If you have any questions, feel free to ask our AI Banking Assistant or contact support.
+                            </p>
+                        </td>
+                    </tr>
+
+                    <!-- Footer -->
+                    <tr>
+                        <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px 32px; text-align: center; color: #94a3b8; font-size: 12px;">
+                            &copy; 2026 E-Bank Microservices Platform. All rights reserved.
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>
