@@ -133,6 +133,20 @@ services:
       - "8025:8025"   # UI web : http://localhost:8025
     networks:
       - banking-network
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    container_name: keycloak
+    command: start-dev
+    restart: unless-stopped
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+    ports:
+      - "127.0.0.1:8180:8080"
+    networks:
+      - banking-network
+    volumes:
+      - keycloak_data:/opt/keycloak/data
 networks:
   banking-network:
     driver: bridge
@@ -142,4 +156,5 @@ volumes:
   account_postgres_data:
   transaction_postgres_data:
   kafka_data:
+  keycloak_data:
 
