@@ -121,6 +121,10 @@ Dans `customer-service`, l'autorisation est appliquée côté serveur au niveau 
   - `McpUserTokenContext` et `McpClientSecurityConfig` propagent le **Bearer JWT de l'utilisateur authentifié** dans les appels **MCP Streamable HTTP** vers `customer-service` et `account-service` afin que les droits RBAC de l'utilisateur s'appliquent également lorsqu'il passe par l'agent IA.
   - Lors de l'initialisation technique du client MCP (hors contexte requête utilisateur), le service bascule automatiquement sur le flux **OAuth2 Client Credentials** (`chatboot-service`).
 
+![Configuration des clients OpenID Connect dans le realm Keycloak banking](screens/keycloak.png)
+
+*Console d'administration Keycloak — Realm `banking` avec les clients OpenID Connect dédiés (`banking-account-service`, `banking-chatboot-service`, `banking-transaction-service`, `banking-postman`).*
+
 ---
 
 ## 3. Architecture Hexagonale (Ports & Adaptateurs) & DDD
@@ -297,7 +301,7 @@ Configurer dans Keycloak (`http://127.0.0.1:8180`) les rôles et utilisateurs de
 ## 10. Captures d'Écran
 
 - **Architecture Hexagonale** : [`screens/ports&adapters.webp`](screens/ports&adapters.webp)
-- *(Ajouter dans `screens/` les captures de démonstration : écran de connexion Keycloak, formulaire Angular de dépôt de crédit, échange chatbot Telegram + confirmation MCP, tableau de bord conseiller, Kafka UI avec événements et notifications client).*
+- **Keycloak — Realm `banking` & Clients OpenID Connect** : [`screens/keycloak.png`](screens/keycloak.png)
 
 ---
 
