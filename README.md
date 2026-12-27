@@ -1,103 +1,311 @@
-# Banking App — plateforme bancaire en microservices
+# E-Bank — Plateforme Bancaire Distribuée, Sécurisée & Assistée par IA
 
-Projet Java/Spring Boot organisé en services autonomes pour gérer les clients, les comptes et les transactions bancaires. Les services communiquent par REST pour les opérations synchrones et par Kafka pour les événements asynchrones.
+Plateforme bancaire cloud-native en architecture **microservices** construite avec **Java 25**, **Spring Boot 4.1.1**, **Spring Cloud 2025.1.2**, **Spring AI 2.0.1**, **Apache Kafka (KRaft)** et **Keycloak (OAuth 2.0 / OpenID Connect)**.
 
-## Architecture générale
+Le projet combine les principes **DDD (Domain-Driven Design)** et **Architecture Hexagonale (Ports & Adaptateurs)** pour isoler strictement la logique métier des frameworks, expose ses opérations métier à un assistant IA via le protocole **MCP (Model Context Protocol)**, et sert de socle au **parcours sécurisé de demande de crédit** (*Projet E-Bank — Travail complémentaire en groupe, Pr. Mohamed YOUSSFI*).
+
+---
+
+## 1. Architecture Générale & Sécurité
+
+### 1.1 Architecture actuelle de la plateforme
 
 ```mermaid
-flowchart LR
-    Client --> Gateway["API Gateway"]
-    Gateway --> Customer["Customer Service"]
-    Gateway --> Account["Account Service"]
-    Gateway --> Transaction["Transaction Service"]
-    Gateway --> Chatbot["Chatbot Service"]
+flowchart TB
+    subgraph Clients["Canaux & Utilisateurs"]
+        Web["Client HTTP / Swagger UI<br/>(Angular — Parcours Crédit)"]
+        TG["Chatbot Telegram<br/>(Parcours Crédit)"]
+    end
 
-    Transaction -->|"REST : dépôts / retraits"| Account
-    Account -->|"REST : vérification du client"| Customer
-    Account -->|"AccountOpenedEvent"| Kafka[("Kafka<br/>account-events")]
-    Kafka --> Notification["Notification Service"]
-    Notification --> Mail["SMTP / Mailpit"]
+    subgraph IAM["Identité & Sécurité"]
+        KC["Keycloak 26.8<br/>(OAuth 2.0 / OIDC — :8180)"]
+    end
 
-    Gateway -. découverte .-> Eureka["Discovery Service (Eureka)"]
-    Account -. configuration .-> Config["Config Service"]
-    Customer -. configuration .-> Config
-    Transaction -. configuration .-> Config
-    Notification -. configuration .-> Config
+    subgraph Edge["Point d'entrée & Gouvernance"]
+        GW["API Gateway (:8888)<br/>OAuth2 Resource Server (JWT)"]
+        Eureka["Discovery Service<br/>Eureka (:8761)"]
+        Config["Config Service<br/>Git Config Server (:9999)"]
+    end
+
+    subgraph Core["Microservices Métiers (OAuth2 Resource Servers)"]
+        Customer["Customer Service (:8080)<br/>RBAC + MCP Server (/mcp)"]
+        Account["Account Service (:8081)<br/>Cache + Idempotency + MCP Server (/mcp)"]
+        Transaction["Transaction Service (:8082)<br/>Saga + Circuit Breaker"]
+        Chatbot["Chatbot Service (:8083)<br/>Spring AI + MCP Client"]
+        Notification["Notification Service (:8084)<br/>Kafka Consumer + Thymeleaf"]
+    end
+
+    subgraph Infra["Infrastructure & Persistance"]
+        DB1[("PostgreSQL<br/>customerdb :5432")]
+        DB2[("PostgreSQL<br/>accountdb :5433")]
+        DB3[("PostgreSQL<br/>transactiondb :5434")]
+        Kafka[("Apache Kafka KRaft (:9092)<br/>Topic: account-events")]
+        Mail["Mailpit SMTP (:1025)<br/>Web UI (:8025)"]
+    end
+
+    Web -->|"1. Login OIDC / Obtention JWT"| KC
+    Web -->|"2. Bearer JWT"| GW
+    TG -. "Échange conversationnel" .-> Chatbot
+
+    GW -->|"Validation JWKS"| KC
+    GW --> Customer
+    GW --> Account
+    GW --> Transaction
+    GW --> Chatbot
+
+    Account -->|"REST + OAuth2 Client Credentials"| Customer
+    Transaction -->|"REST + OAuth2 Client Credentials"| Account
+    Chatbot -->|"MCP Streamable HTTP<br/>(Propagation JWT utilisateur / Client Credentials)"| Customer
+    Chatbot -->|"MCP Streamable HTTP"| Account
+
+    Customer --> DB1
+    Account --> DB2
+    Transaction --> DB3
+
+    Account -->|"AccountOpenedEvent<br/>(Key: accountId)"| Kafka
+    Kafka -->|"Group: notification-group"| Notification
+    Notification --> Mail
+
+    GW -. "Découverte" .-> Eureka
+    Core -. "Enregistrement" .-> Eureka
+    Core -. "Configuration centralisée" .-> Config
 ```
 
-Le **Config Service** charge les configurations depuis le dépôt Git défini dans `config-service/src/main/resources/application.yaml`. **Eureka** assure la découverte des services. Les services métier possèdent leurs propres modules Maven et leurs propres modèles de persistance ; PostgreSQL est configuré séparément pour les clients, les comptes et les transactions.
+### 1.2 Catalogue des microservices
 
-| Service | Responsabilité |
-|---|---|
-| `gateway-service` | Point d’entrée HTTP de la plateforme et routage vers les services. |
-| `discovery-service` | Registre Eureka pour la découverte des services. |
-| `config-service` | Distribution de la configuration centralisée. |
-| `customer-service` | Gestion du domaine client et accès à ses données. |
-| `account-service` | Ouverture et gestion des comptes, soldes et statuts. |
-| `transaction-service` | Dépôts, retraits, virements et historique des transactions. |
-| `notification-service` | Écoute des événements de compte et envoi des courriels. |
-| `chatboot-service` | Service de chatbot basé sur Spring AI. |
+| Service | Port | Rôle & Responsabilité | Sécurité & Protocoles |
+| :--- | :---: | :--- | :--- |
+| `config-service` | `9999` | Serveur de configuration centralisée (dépôt Git externe). | Spring Cloud Config |
+| `discovery-service` | `8761` | Annuaire de services Eureka. | Netflix Eureka |
+| `gateway-service` | `8888` | Point d’entrée unique, routage dynamique (`lb://`) et agrégation Swagger UI. | WebFlux OAuth2 Resource Server (JWT) |
+| `customer-service` | `8080` | Gestion du domaine client (`customerdb`). | JWT + `@EnableMethodSecurity` (RBAC) + MCP Server |
+| `account-service` | `8081` | Gestion des comptes, soldes, pagination, cache Caffeine, idempotence AOP (`accountdb`). | JWT + OAuth2 Client Credentials + MCP Server + Kafka Producer |
+| `transaction-service` | `8082` | Dépôts, retraits, virements (Saga) et historique (`transactiondb`). | JWT + OAuth2 Client Credentials + Circuit Breaker |
+| `chatboot-service` | `8083` | Assistant bancaire IA (Spring AI, mémoire conversationnelle, client MCP). | JWT + Propagation Bearer JWT vers MCP / Fallback Client Credentials |
+| `notification-service` | `8084` | Consommation des événements Kafka et envoi d'emails HTML (Thymeleaf / Mailpit). | Kafka Consumer (`notification-group`), prêt pour GraalVM Native / Spring AOT |
 
-## Domain-Driven Design (DDD)
+---
 
-Les services métier isolent leurs domaines et leurs règles plutôt que de partager un modèle de données unique. Les contextes principaux sont **Client**, **Compte**, **Transaction** et **Notification**. Chaque service expose ses propres cas d’utilisation et adapte les échanges inter-services à son contexte.
+## 2. Sécurité : Keycloak, Authentification & Autorisation
 
-Dans `account-service`, le domaine comprend notamment `Account`, `AccountId`, les types et statuts de compte, ainsi que des exceptions métier. L’entité `Account` applique les règles telles que l’interdiction d’un retrait supérieur au solde ou la fermeture d’un compte dont le solde n’est pas nul. `AccountService` orchestre les cas d’utilisation ; les détails de stockage, de transport HTTP et de publication d’événements restent à l’extérieur du domaine.
+La plateforme applique une approche **Defense-in-Depth** basée sur **Keycloak 26.8.4**, **OAuth 2.0** et **OpenID Connect (OIDC)** en mode **stateless** (`SessionCreationPolicy.STATELESS`, CSRF désactivé sur les API REST).
 
-## Architecture hexagonale (ports et adaptateurs)
+### 2.1 Authentification (OAuth 2.0 / OIDC & JWT)
 
-Les services métier suivent une organisation en couches qui reprend les principes de l’architecture hexagonale : le domaine et les cas d’utilisation dépendent d’interfaces (ports), tandis que les technologies externes sont branchées sous forme d’adaptateurs.
+1. **Émission des jetons** : Keycloak (`http://127.0.0.1:8180`) authentifie les utilisateurs (via OpenID Connect) et les services techniques (via *Client Credentials Grant*) et signe des **JWT**.
+2. **Validation au niveau de l'API Gateway** (`gateway-service/.../SecurityConfig.java`) :
+   - Toutes les routes applicatives exigent un `Bearer JWT` valide vérifié auprès de Keycloak.
+   - Seuls `/actuator/health/**` et les endpoints Swagger/OpenAPI (`/swagger-ui/**`, `/v3/api-docs/**`) restent accessibles publiquement pour la supervision et la documentation.
+3. **Validation au niveau de chaque microservice** (`customer-service`, `account-service`, `transaction-service`, `chatboot-service`) :
+   - Chaque microservice est configuré en **OAuth2 Resource Server** : même en cas d'appel direct hors Gateway, aucun endpoint métier n'est accessible sans JWT valide.
+
+### 2.2 Autorisation & RBAC (Contrôle d'accès basé sur les rôles)
+
+Dans `customer-service`, l'autorisation est appliquée côté serveur au niveau de la couche applicative via `@EnableMethodSecurity` et `@PreAuthorize` :
+
+- Un convertisseur personnalisé (`JwtAuthenticationConverter` dans `customer-service/.../SecurityConfig.java`) extrait les rôles Keycloak depuis la claim `realm_access.roles` et les mappe en autorités Spring Security (`ROLE_<ROLE>`).
+- **Matrice des permissions (`CustomerService`)** :
+
+| Opération | `BANKING_ADMIN` | `BANKING_TELLER` | `BANKING_AUDITOR` |
+| :--- | :---: | :---: | :---: |
+| Consulter les clients (`findAll`, `findById`) | ✅ | ✅ | ✅ |
+| Créer / Modifier un client (`create`, `update`, `patch`) | ✅ | ✅ | ❌ (`403 Forbidden`) |
+| Supprimer un client (`delete`) | ✅ | ❌ (`403 Forbidden`) | ❌ (`403 Forbidden`) |
+
+### 2.3 Sécurité Inter-Services (M2M) & Propagation MCP
+
+- **Appels REST inter-services (*OAuth 2.0 Client Credentials*)** :
+  - `account-service` → `customer-service` (`CustomerServiceOAuth2ClientConfig.java`) : un `OAuth2ClientHttpRequestInterceptor` obtient automatiquement un jeton de service auprès de Keycloak pour vérifier l'existence d'un client.
+  - `transaction-service` → `account-service` (`OAuth2ClientConfig.java`) : utilise `OAuth2AuthorizedClientManager` en *client_credentials* pour sécuriser les débits/crédits distribués.
+- **Sécurité des appels MCP (`chatboot-service`)** :
+  - `McpUserTokenContext` et `McpClientSecurityConfig` propagent le **Bearer JWT de l'utilisateur authentifié** dans les appels **MCP Streamable HTTP** vers `customer-service` et `account-service` afin que les droits RBAC de l'utilisateur s'appliquent également lorsqu'il passe par l'agent IA.
+  - Lors de l'initialisation technique du client MCP (hors contexte requête utilisateur), le service bascule automatiquement sur le flux **OAuth2 Client Credentials** (`chatboot-service`).
+
+---
+
+## 3. Architecture Hexagonale (Ports & Adaptateurs) & DDD
+
+Chaque microservice métier isole son **domaine** (règles métier pures, entités, objets-valeurs, exceptions et événements) des détails d'infrastructure (REST, JPA, Feign, Kafka, MCP, SMTP).
 
 ![Diagramme de l’architecture hexagonale — ports et adaptateurs](<screens/ports&adapters.webp>)
 
-Dans `account-service` :
+Exemple dans `account-service` :
+- **Domaine** (`domain/model`, `domain/event`, `domain/exception`) : `Account`, `AccountId`, `AccountType`, `AccountStatus`, `AccountOpenedEvent` — applique les invariants métier (solde suffisant au retrait, solde nul obligatoire à la clôture).
+- **Ports entrants** (`application/ports/inbound`) : `AccountUseCase`, `OpenAccountCommand`.
+- **Ports sortants** (`application/ports/outbound`) : `AccountRepositoryPort`, `CustomerVerificationPort`, `AccountEventPublisherPort`.
+- **Adaptateurs entrants** (`infrastructure/in`) : `AccountController` (REST) et `AccountMcpAdapter` (`@McpTool` pour l'agent IA).
+- **Adaptateurs sortants** (`infrastructure/out`) : `AccountPersistenceAdapter` (PostgreSQL/JPA), `CustomerRestAdapter` (REST OAuth2 + Circuit Breaker) et `KafkaAccountEventPublisher` (Kafka).
 
-- **Domaine** — `domain/model`, `domain/event` et `domain/exception` portent les concepts et règles métier.
-- **Ports entrants** — `AccountUseCase` définit les cas d’utilisation proposés à l’application.
-- **Ports sortants** — `AccountRepositoryPort`, `CustomerVerificationPort` et `AccountEventPublisherPort` décrivent les dépendances requises par ces cas d’utilisation.
-- **Adaptateurs entrants** — `AccountController` (REST) et `AccountMcpAdapter` traduisent les requêtes vers les ports entrants.
-- **Adaptateurs sortants** — `AccountPersistenceAdapter`, `CustomerRestAdapter` et `KafkaAccountEventPublisher` relient l’application à PostgreSQL, au service client et à Kafka.
+---
 
-`customer-service`, `transaction-service` et `notification-service` reprennent également cette séparation entre domaine, application et infrastructure, avec des conventions de packages propres à chaque module.
+## 4. Patterns Clés & Performance
 
-## Patterns et flux importants
+- **Saga avec compensation (`transaction-service`)** : Lors d'un virement (`TransactionService.transfer`), le débit source est suivi du crédit destinataire. En cas d'échec du crédit, une compensation recrédite automatiquement le compte source et enregistre l'état final (`COMPLETED` ou `FAILED`).
+- **Idempotence par AOP (`account-service`)** : Annotation personnalisée `@Idempotent` avec hachage SHA-256 pour empêcher les doubles débits ou dépôts en cas de réessai réseau.
+- **Circuit Breaker (`Resilience4j`)** : Protection des appels synchrones `account-service → customer-service` et `transaction-service → account-service` avec fallbacks dédiés.
+- **Architecture Événementielle (Apache Kafka KRaft)** :
+  - Broker Kafka 4.0 en mode **KRaft** (sans ZooKeeper), `INTERNAL://kafka:19092` et `EXTERNAL://localhost:9092`.
+  - Publication d'`AccountOpenedEvent` sur le topic `account-events` avec `accountId` comme clé Kafka (garantissant l'ordre par compte).
+  - Consommation par `notification-service` (`groupId = notification-group`) et génération d'emails HTML via Thymeleaf vers Mailpit.
+- **Cache & Virtual Threads** : Spring Cache (`@Cacheable`, `@CachePut`, `@CacheEvict`) avec Caffeine (et pattern Decorator dans `transaction-service` pour préserver la pureté hexagonale) + Java 25 Virtual Threads (`spring.threads.virtual.enabled=true`).
+- **Assistant IA & MCP (`chatboot-service`)** : `ChatClient` Spring AI, mémoire conversationnelle (`MessageChatMemoryAdvisor`) et appels d'outils distants via MCP Streamable HTTP.
 
-### Saga avec compensation pour un virement
+---
 
-Le flux Saga est implémenté dans `transaction-service`, dans `TransactionService.transfer` — et non dans `notification-service`. Un virement débite d’abord le compte source, puis crédite le compte destinataire. Si le crédit échoue après le débit, le service tente une **compensation** en recréditant le compte source. La transaction est ensuite enregistrée comme terminée ou échouée. Si la compensation échoue elle aussi, l’échec est signalé comme critique et nécessite une réconciliation manuelle.
+## 5. Parcours Sécurisé de Demande de Crédit (Travail Complémentaire en Groupe)
 
-### Événements asynchrones et notification
+Cette section formalise l'extension **E-Bank — Demande de Crédit** (*Pr. Mohamed YOUSSFI*) s'appuyant sur le socle microservices, Keycloak, MCP et Kafka existant.
 
-Lorsqu’un compte est ouvert, `account-service` publie un `AccountOpenedEvent` sur le topic Kafka `account-events`. `notification-service` consomme cet événement dans le groupe `notification-group`, appelle son cas d’utilisation de notification et envoie un courriel via son adaptateur SMTP (Mailpit en environnement local). Ce flux est **event-driven** et découple l’envoi de courriels de la réponse HTTP d’ouverture du compte ; à lui seul, il ne constitue pas une Saga.
+### 5.1 Schéma d'architecture cible (Deux canaux, Keycloak, MCP & Kafka)
 
-### Circuit breaker
+```mermaid
+flowchart LR
+    subgraph Canaux["2 Modes de Dépôt"]
+        ANG["Frontend Angular<br/>(Espace Client & Tableau de bord Conseiller)"]
+        TGB["Chatbot Telegram<br/>(Association identité via session Angular)"]
+    end
 
-Les appels inter-services sont protégés par Resilience4j :
+    KC["Keycloak<br/>OIDC / OAuth 2.0<br/>Rôles: CLIENT, CONSEILLER"]
+    GW["API Gateway (:8888)"]
+    BOT["Chatbot Service<br/>(Spring AI + MCP Client)"]
+    CREDIT["Credit Service<br/>(Spring Boot + PostgreSQL<br/>REST + MCP Server)"]
+    KAFKA[("Apache Kafka<br/>Topics: credit-requests, credit-decisions<br/>Clé: reference")]
+    NOTIF["Notification Service<br/>(Consommateur Idempotent<br/>eventId unique)"]
+    EXT["Extension Groupe<br/>(Audit / Read Model / Suivi MCP / Observabilité)"]
 
-- `account-service` applique un circuit breaker nommé `customer-service` à l’appel vers `customer-service`. Son fallback journalise l’indisponibilité et la convertit en `CustomerServiceUnavailableException`.
-- `transaction-service` applique un circuit breaker nommé `account-service` aux opérations de dépôt et de retrait à distance. Le fallback conserve les erreurs métier reconnues et transforme les autres erreurs en indisponibilité du service compte.
+    ANG <-->|"Login OIDC"| KC
+    ANG -->|"Bearer JWT (CLIENT / CONSEILLER)"| GW
+    GW --> CREDIT
+    GW --> NOTIF
 
-Les seuils et délais du circuit breaker dépendent de la configuration Spring chargée par le Config Service.
+    TGB -->|"Montant + Durée + Confirmation explicite"| BOT
+    BOT -->|"Outil MCP (identité client vérifiée)"| CREDIT
 
-## Technologies
+    CREDIT -->|"1. CreditRequestedEvent (après save DB)"| KAFKA
+    CREDIT -->|"2. CreditDecisionEvent (après save DB)"| KAFKA
+    KAFKA --> NOTIF
+    KAFKA -.-> EXT
+    NOTIF -->|"Consultation notifications"| ANG
+```
 
-- Java 25, Maven et Spring Boot 4.1.1 ; Spring Cloud 2025.1.2.
-- Spring Web, Spring Data JPA, PostgreSQL et Flyway pour les APIs et la persistance.
-- Spring Cloud Gateway, Eureka et Spring Cloud Config pour le routage, la découverte et la configuration.
-- Apache Kafka pour la messagerie événementielle.
-- Resilience4j pour les circuit breakers ; Spring AI pour le chatbot.
-- Docker Compose pour les dépendances locales : PostgreSQL, Kafka, Kafka UI et Mailpit.
+### 5.2 Exigences fonctionnelles & techniques du parcours crédit
 
-## Démarrage local
+| Composant | Spécification |
+| :--- | :--- |
+| **Microservice de crédit (`credit-service`)** | Base de données dédiée, exposé via `gateway-service`. Statut initial `EN_ATTENTE` avec référence unique. Le conseiller accepte ou refuse avec un motif obligatoire ; la décision est persistée. |
+| **Mode 1 : Dépôt Angular** | Client authentifié saisit montant + durée, confirme, reçoit la référence et suit ses demandes dans son espace. |
+| **Mode 2 : Dépôt Telegram via MCP** | Association du compte Telegram à l'identité E-Bank depuis une session Angular authentifiée. Le chatbot collecte montant et durée, récapitule, attend une **confirmation explicite** (aucune création si interrompu avant confirmation), puis appelle l'outil MCP de `credit-service`. |
+| **Tableau de bord Conseiller (Angular)** | Compteurs (`EN_ATTENTE`, `ACCEPTEE`, `REFUSEE`), délai moyen entre dépôt et décision pour les demandes traitées, et filtre par période de dépôt (unifié sur les 2 canaux). |
+| **Événements Kafka & Idempotence** | Publication **après enregistrement en base** avec la **référence de la demande comme clé Kafka**. Chaque événement porte un `eventId` unique : `notification-service` déduplique les messages rejoués pour ne créer qu'une seule notification par décision. |
+| **Droits Keycloak (côté serveur)** | **`CLIENT`** : déposer une demande et consulter **uniquement ses propres demandes** (`403` sur les demandes d'un autre client, le tableau de bord ou la décision). **`CONSEILLER`** : consulter et traiter toutes les demandes, accéder au tableau de bord. |
+| **Extension au choix du groupe** | Journal d'audit Kafka indépendant / Vue de lecture CQRS alimentée par Kafka / Suivi des demandes par outil MCP Telegram / Observabilité distribuée de bout en bout. |
 
-Prérequis : Java 25, Maven et Docker avec Docker Compose.
+---
 
+## 6. Configuration de Kafka & Services Locaux
+
+L'infrastructure locale est orchestrée par [`docker-compose.yaml`](docker-compose.yaml) :
+
+| Composant | Image | Port(s) | Accès / Usage |
+| :--- | :--- | :--- | :--- |
+| **PostgreSQL** (`customer`, `account`, `transaction`) | `postgres:17-alpine` | `5432`, `5433`, `5434` | Bases isolées par microservice (migrations Flyway) |
+| **Apache Kafka (KRaft)** | `apache/kafka:4.0.0` | `9092` (externe), `19092` (interne) | Broker + Controller sans ZooKeeper, réplication `1` |
+| **Kafka UI** | `provectuslabs/kafka-ui` | `8090` | [http://localhost:8090](http://localhost:8090) — Inspection topics, clés, offsets, rejeu |
+| **Keycloak** | `quay.io/keycloak/keycloak:26.8.4` | `8180` | [http://127.0.0.1:8180](http://127.0.0.1:8180) — Console d'administration IAM |
+| **Mailpit** | `axllent/mailpit` | `1025` (SMTP), `8025` (UI) | [http://localhost:8025](http://localhost:8025) — Boîte de réception emails HTML |
+| **pgAdmin 4** | `dpage/pgadmin4` | `5050` | [http://localhost:5050](http://localhost:5050) (`admin@bank.com` / `admin`) |
+
+Configuration Kafka principale :
+- **Bootstrap server** : `localhost:9092` (depuis l'hôte) / `kafka:19092` (entre conteneurs Docker).
+- **Sérialisation Producteur** : `StringSerializer` (clé) / `JacksonJsonSerializer` (valeur JSON).
+- **Désérialisation Consommateur** : `StringDeserializer` / `JacksonJsonDeserializer` (`spring.json.use.type.headers=false`, `auto-offset-reset=earliest`).
+
+---
+
+## 7. Étapes de Lancement
+
+### Prérequis
+- **Java 25**, **Maven 3.9+** et **Docker / Docker Compose**.
+- Un fichier `.env` à la racine contenant les variables locales (ex. `OPENAI_API_KEY`, `KEYCLOAK_ADMIN_USERNAME`, `KEYCLOAK_ADMIN_PASSWORD`).
+
+### 1. Démarrer l'infrastructure (Bases, Kafka, Keycloak, Mailpit)
 ```bash
-# Démarrer les dépendances locales (bases, Kafka, interface Kafka UI et Mailpit)
 docker compose up -d
+```
 
-# Compiler et tester les modules Maven
+### 2. Compiler et exécuter les tests Maven
+```bash
 mvn clean verify
 ```
 
-Le fichier Compose démarre les **dépendances d’infrastructure**, pas les applications Spring. Les services applicatifs se lancent séparément. La configuration par défaut des applications importe le Config Service à `http://localhost:9999` ; celui-ci doit pouvoir cloner le dépôt Git de configuration indiqué dans son fichier `application.yaml`. Mailpit expose son interface web sur [http://localhost:8025](http://localhost:8025), Kafka UI sur [http://localhost:8090](http://localhost:8090) et pgAdmin sur [http://localhost:5050](http://localhost:5050).
+### 3. Démarrer tous les microservices dans l'ordre des dépendances
+Un script automatisé démarre chaque service et vérifie son endpoint `/actuator/health` avant de passer au suivant (`config-service` → `discovery-service` → services métier → `gateway-service`) :
+
+```bash
+./scripts/start-local-services.sh
+```
+
+Pour arrêter proprement tous les services :
+```bash
+./scripts/stop-local-services.sh
+```
+
+- **Swagger UI centralisé (Gateway)** : [http://localhost:8888/swagger-ui.html](http://localhost:8888/swagger-ui.html)
+- **Eureka Dashboard** : [http://localhost:8761](http://localhost:8761)
+- **Logs locaux** : `.local/logs/<service>.log`
+
+---
+
+## 8. Comptes de Démonstration & Rôles Keycloak
+
+Configurer dans Keycloak (`http://127.0.0.1:8180`) les rôles et utilisateurs de démonstration (données fictives) :
+
+| Profil | Rôle(s) Keycloak | Identifiant démo | Permissions attendues |
+| :--- | :--- | :--- | :--- |
+| **Admin Banque** | `BANKING_ADMIN` | `admin.bank` | Accès complet (lecture, création, modification, suppression clients) |
+| **Guichetier** | `BANKING_TELLER` | `teller.bank` | Lecture, création et mise à jour clients (`403` sur suppression) |
+| **Auditeur** | `BANKING_AUDITOR` | `auditor.bank` | Lecture seule (`403` sur création/modification/suppression) |
+| **Client Crédit** *(Parcours crédit)* | `CLIENT` | `client1` / `client2` | Déposer une demande (Angular & Telegram), consulter **uniquement** ses demandes et notifications |
+| **Conseiller Crédit** *(Parcours crédit)* | `CONSEILLER` | `conseiller1` | Consulter toutes les demandes, accepter/refuser avec motif, accéder au tableau de bord |
+
+> Les mots de passe de démonstration ne sont pas stockés en clair dans le dépôt : définissez-les lors de l'import/configuration de votre realm Keycloak ou via votre fichier `.env` local.
+
+---
+
+## 9. Scénarios à Tester (Checklist de Démonstration)
+
+1. **Sécurité & RBAC (Keycloak + OAuth 2.0)** :
+   - Appeler `GET http://localhost:8888/api/v1/customers` sans jeton → vérifier `401 Unauthorized`.
+   - S'authentifier avec un rôle `BANKING_AUDITOR` et tenter `POST /api/v1/customers` → vérifier `403 Forbidden`.
+   - S'authentifier avec `BANKING_TELLER` et tenter `DELETE /api/v1/customers/{id}` → vérifier `403 Forbidden`.
+   - *(Parcours crédit)* Vérifier qu'un `CLIENT` ne peut ni consulter la demande d'un autre client, ni accéder au tableau de bord conseiller, ni prendre de décision (`403 Forbidden`).
+2. **Dépôt multi-canal & Confirmation Telegram (MCP)** :
+   - Déposer deux demandes distinctes avec le même compte client : une depuis **Angular** et une depuis **Telegram** via MCP.
+   - Interrompre une conversation Telegram **avant confirmation explicite** → vérifier qu'aucune demande n'est créée en base.
+   - Retrouver les deux demandes dans le tableau de bord conseiller, traiter celle issue de Telegram et vérifier la mise à jour des compteurs, du délai moyen et du statut côté client.
+3. **Résilience Kafka & Idempotence des notifications** :
+   - Arrêter `notification-service` avant une ouverture de compte ou une décision de crédit.
+   - Effectuer l'opération, vérifier la présence de l'événement dans **Kafka UI** (`http://localhost:8090`) avec la bonne clé.
+   - Redémarrer `notification-service` → vérifier la réception de la notification (Mailpit / espace Angular).
+   - **Rejouer** le même événement (même `eventId`) → vérifier qu'**aucun doublon** de notification n'est créé.
+4. **Saga & Circuit Breaker** :
+   - Déclencher un virement vers un compte inexistant/suspendu → vérifier la compensation automatique sur le compte source.
+   - Arrêter temporairement `customer-service` lors d'une ouverture de compte → vérifier le déclenchement du Circuit Breaker (`503 Service Unavailable`).
+
+---
+
+## 10. Captures d'Écran
+
+- **Architecture Hexagonale** : [`screens/ports&adapters.webp`](screens/ports&adapters.webp)
+- *(Ajouter dans `screens/` les captures de démonstration : écran de connexion Keycloak, formulaire Angular de dépôt de crédit, échange chatbot Telegram + confirmation MCP, tableau de bord conseiller, Kafka UI avec événements et notifications client).*
+
+---
+
+## 11. Stack Technique
+
+- **Langage & Frameworks** : Java 25, Maven, Spring Boot 4.1.1, Spring Cloud 2025.1.2 (Gateway, Eureka, Config, OpenFeign).
+- **Sécurité** : Keycloak 26.8.4, Spring Security, OAuth 2.0 Resource Server (JWT), OAuth 2.0 Client Credentials, OpenID Connect.
+- **IA & Outils** : Spring AI 2.0.1, Model Context Protocol (MCP Server & Client sur Streamable HTTP).
+- **Messagerie & Temps réel** : Apache Kafka 4.0 (KRaft), Spring Kafka, Kafka UI.
+- **Persistance & Performance** : PostgreSQL 17, Spring Data JPA, Flyway, Spring Cache (Caffeine), Java Virtual Threads.
+- **Résilience & Qualité** : Resilience4j (Circuit Breaker), Spring AOP (`@Idempotent`), SpringDoc OpenAPI 3 / Swagger UI, JUnit 5, Mockito, Thymeleaf, Mailpit, Docker Compose.

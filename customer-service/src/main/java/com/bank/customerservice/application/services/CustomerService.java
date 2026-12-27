@@ -5,6 +5,7 @@ import com.bank.customerservice.application.ports.outbound.CustomerRepositoryPor
 import com.bank.customerservice.domain.model.Customer;
 import com.bank.customerservice.domain.exception.CustomerNotFoundException;
 import com.bank.customerservice.domain.model.CustomerId;
+import org.springframework.security.access.prepost.PreAuthorize;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,17 +20,20 @@ public class CustomerService implements CustomerUseCase {
     private final CustomerRepositoryPort customers;
 
     @Override
+    @PreAuthorize("hasAnyRole('BANKING_ADMIN', 'BANKING_TELLER', 'BANKING_AUDITOR')")
     public List<Customer> findAll() {
         return customers.findAll();
     }
 
     @Override
+    @PreAuthorize("hasAnyRole('BANKING_ADMIN', 'BANKING_TELLER', 'BANKING_AUDITOR')")
     public Customer findById(CustomerId id) {
         return customers.findById(id)
                 .orElseThrow(() -> new CustomerNotFoundException(id));
     }
 
     @Override
+    @PreAuthorize("hasAnyRole('BANKING_ADMIN', 'BANKING_TELLER')")
     @Transactional
     public Customer create(CustomerDetails d) {
         return customers.save(
@@ -38,6 +42,7 @@ public class CustomerService implements CustomerUseCase {
     }
 
     @Override
+    @PreAuthorize("hasAnyRole('BANKING_ADMIN', 'BANKING_TELLER')")
     @Transactional
     public Customer update(CustomerId id, CustomerPutDetails d) {
         Customer customer = findById(id);
@@ -50,6 +55,7 @@ public class CustomerService implements CustomerUseCase {
     }
 
     @Override
+    @PreAuthorize("hasAnyRole('BANKING_ADMIN', 'BANKING_TELLER')")
     @Transactional
     public Customer patch(CustomerId id, CustomerPatchDetails customer) {
         Customer existing = findById(id);
@@ -68,6 +74,7 @@ public class CustomerService implements CustomerUseCase {
     }
 
     @Override
+    @PreAuthorize("hasRole('BANKING_ADMIN')")
     @Transactional
     public void delete(CustomerId id) {
         customers.deleteById(id);
