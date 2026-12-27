@@ -3,6 +3,7 @@ package com.bank.chatbootservice.security;
 import io.modelcontextprotocol.common.McpTransportContext;
 import org.springframework.stereotype.Component;
 import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
 
 import java.util.Map;
 import java.util.function.Supplier;
@@ -37,5 +38,17 @@ public class McpUserTokenContext {
         String token = this.accessToken.get();
         return token == null ? McpTransportContext.EMPTY
                 : McpTransportContext.create(Map.of(ACCESS_TOKEN_CONTEXT_KEY, token));
+    }
+
+    public boolean containsAccessToken(McpTransportContext context) {
+        return context.get(ACCESS_TOKEN_CONTEXT_KEY) != null;
+    }
+
+    public String accessToken(McpTransportContext context) {
+        Object token = context.get(ACCESS_TOKEN_CONTEXT_KEY);
+        if (!(token instanceof String accessToken) || !StringUtils.hasText(accessToken)) {
+            throw new IllegalStateException("Authenticated employee token is invalid");
+        }
+        return accessToken;
     }
 }

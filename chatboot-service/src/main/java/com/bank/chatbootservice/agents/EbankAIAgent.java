@@ -1,7 +1,6 @@
 package com.bank.chatbootservice.agents;
 
 import com.bank.chatbootservice.security.McpUserTokenContext;
-import io.modelcontextprotocol.client.McpSyncClient;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
@@ -14,23 +13,16 @@ import org.springframework.core.Ordered;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-
 @Service
 public class EbankAIAgent {
 
     private final ChatClient chatClient;
-    private final List<McpSyncClient> mcpClients;
     private final McpUserTokenContext mcpUserTokenContext;
-    private final Set<McpSyncClient> initializedMcpClients = ConcurrentHashMap.newKeySet();
 
     public EbankAIAgent(
             ChatClient.Builder chatClient,
             ChatMemory chatMemory,
             ToolCallbackProvider tools,
-            List<McpSyncClient> mcpClients,
             McpUserTokenContext mcpUserTokenContext) {
         this.chatClient = chatClient
                 .defaultSystem("""
@@ -44,14 +36,12 @@ public class EbankAIAgent {
                 )
                 .defaultTools(tools)
                 .build();
-        this.mcpClients = List.copyOf(mcpClients);
         this.mcpUserTokenContext = mcpUserTokenContext;
     }
 
     public String chat(String query, String subject, String conversationId, String accessToken) {
         String scopedConversationId = scopedConversationId(subject, conversationId);
         return mcpUserTokenContext.withAccessToken(accessToken, () -> {
-            initializeMcpClients();
             return chatClient.prompt(query)
                     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, scopedConversationId))
                     .call()
@@ -67,20 +57,6 @@ public class EbankAIAgent {
                 ? requestedConversationId
                 : "default";
         return subject.length() + ":" + subject + ":" + conversationId;
-    }
-
-    private void initializeMcpClients() {
-        for (McpSyncClient mcpClient : this.mcpClients) {
-            if (this.initializedMcpClients.contains(mcpClient)) {
-                continue;
-            }
-            synchronized (mcpClient) {
-                if (!this.initializedMcpClients.contains(mcpClient)) {
-                    mcpClient.initialize();
-                    this.initializedMcpClients.add(mcpClient);
-                }
-            }
-        }
     }
 
     private CallAdvisor stripReasoningAdvisor() {
