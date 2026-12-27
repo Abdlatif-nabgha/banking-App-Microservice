@@ -4,11 +4,12 @@ package com.bank.accountservice.infrastructure.out.client;
 import com.bank.accountservice.application.ports.outbound.CustomerInfo;
 import com.bank.accountservice.application.ports.outbound.CustomerVerificationPort;
 import com.bank.accountservice.domain.exception.CustomerServiceUnavailableException;
-import feign.FeignException;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClient;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -18,15 +19,18 @@ import java.util.UUID;
 @Slf4j
 public class CustomerRestAdapter implements CustomerVerificationPort {
 
-    private final CustomerFeignClient customerClient;
+    private final RestClient customerServiceRestClient;
 
     @Override
     @CircuitBreaker(name = "customer-service", fallbackMethod = "findCustomerFallback")
     public Optional<CustomerInfo> findCustomer(UUID customerId) {
         try {
-            CustomerClientResponse response = customerClient.getCustomer(customerId);
+            CustomerClientResponse response = customerServiceRestClient.get()
+                    .uri("/api/v1/customers/{id}", customerId)
+                    .retrieve()
+                    .body(CustomerClientResponse.class);
             return Optional.of(new CustomerInfo(response.id(), response.firstName(), response.lastName(), response.email()));
-        } catch (FeignException.NotFound e) {
+        } catch (HttpClientErrorException.NotFound e) {
             return Optional.empty();
         }
     }
