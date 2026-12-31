@@ -41,12 +41,10 @@ public class EbankAIAgent {
 
     public String chat(String query, String subject, String conversationId, String accessToken) {
         String scopedConversationId = scopedConversationId(subject, conversationId);
-        return mcpUserTokenContext.withAccessToken(accessToken, () -> {
-            return chatClient.prompt(query)
-                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, scopedConversationId))
-                    .call()
-                    .content();
-        });
+        return mcpUserTokenContext.withAccessToken(accessToken, () -> chatClient.prompt(query)
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, scopedConversationId))
+                .call()
+                .content());
     }
 
     static String scopedConversationId(String subject, String requestedConversationId) {

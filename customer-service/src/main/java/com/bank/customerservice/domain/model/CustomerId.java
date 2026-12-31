@@ -12,9 +12,6 @@ public record CustomerId(UUID value) {
     public static CustomerId generate() {
         return new CustomerId(UUID.randomUUID());
     }
-    public static CustomerId of(String id) {
-        return new CustomerId(UUID.fromString(id));
-    }
     public static CustomerId of(UUID id) {
         return new CustomerId(id);
     }
